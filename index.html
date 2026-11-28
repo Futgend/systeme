@@ -1713,13 +1713,29 @@ function itemsMoment(mk,jour){
     .concat(els.map(function(a,i){return {a:a,fait:!!a.fait,ordre:a.ordre||0,i:1000+i}}))
     .concat(pos.map(function(p,i){return {p:p,fait:p.elements.length?elementsPose(p).every(function(x){return x.fait}):p.avancement>=1,ordre:p.ordre||0,i:2000+i}}));
 }
-function trierItems(items){return items.sort(function(x,y){return (y.fait?1:0)-(x.fait?1:0)||(x.ordre||1e6)-(y.ordre||1e6)||x.i-y.i})}
+function ancreDe(o){return o>=1000?Math.floor(o/1000):0}
+function placeDe(o){return o?(o>=1000?o%1000:o):999}
+function cleRang(o){var A=ancreDe(o);return (A===0?1e5:(A===1?-2:A-3))*1000+placeDe(o)}
+function minEvt(o){if(!o.heure)return -1;var p=o.heure.split(':');return (+p[0])*60+(+p[1])}
+function cleEvt(o){return minEvt(o)*1000}
+function trierItems(items){return items.sort(function(x,y){return (y.fait?1:0)-(x.fait?1:0)||
+  (x.fait?placeDe(x.ordre)-placeDe(y.ordre):cleRang(x.ordre)-cleRang(y.ordre))||x.i-y.i})}
+function evtsMoment(mk){
+  var evm=D.evenements.filter(function(o){return o.jour===jourVu&&o.moment===mk&&estVisible(o)})
+    .sort(function(a,b){return (a.heure||'').localeCompare(b.heure||'')});
+  var fin=evm.filter(function(o){var p=participation(o.id,o.jour);return evtFini(o)&&p&&p.statut!=='choisi'});
+  return {tous:evm,fin:fin,act:evm.filter(function(o){return fin.indexOf(o)<0})};
+}
+function meler(evAct,itAct){
+  return evAct.map(function(o,i){return {o:o,k:cleEvt(o),i:i}}).concat(itAct.map(function(x,i){return {x:x,k:cleRang(x.ordre),i:1e4+i}}))
+    .sort(function(a,b){return a.k-b.k||a.i-b.i});
+}
 function cleItem(x){return x.t?'t:'+x.t.ligne:(x.a?'e:'+x.a.elan:'p:'+x.p.id)}
 function cleLigne(r){var p=r.dataset.pose||r.dataset.trace;return r.dataset.e?'e:'+r.dataset.e:(p?'p:'+p:'t:'+r.dataset.l)}
 function numeroter(liste,mk){
   var envoi=[];
   liste.forEach(function(x,i){
-    var n=i+1;x.ordre=n;
+    var A=x.ancre!=null?x.ancre:ancreDe(x.ordre),n=A*1000+i+1;x.ordre=n;
     if(x.a){if(x.a.ordre!==n){x.a.ordre=n;envoi.push({elan:x.a.elan,ordre:n});}return;}
     if(x.p){if(x.p.ordre!==n)majPoseLocale(x.p,{ordre:n});return;}
     var t=trouve(x.t.ligne);if(!t)return;
@@ -1754,15 +1770,13 @@ function rendre(){
 
   var vus={};
   document.getElementById('moments').innerHTML=MOM.map(function(m){
-    var evm=D.evenements.filter(function(o){return o.jour===jourVu&&o.moment===m.k&&estVisible(o)})
-      .sort(function(a,b){return (a.heure||'').localeCompare(b.heure||'')});
+    var em=evtsMoment(m.k),evm=em.tous;
     var items=itemsMoment(m.k,jour);
     rangerValides(items,m.k,vus);
     trierItems(items);
     var n=items.length+evm.length;
     var fini=function(x){return x.fait};
-    var evFin=evm.filter(function(o){var p=participation(o.id,o.jour);return evtFini(o)&&p&&p.statut!=='choisi'});
-    var evAct=evm.filter(function(o){return evFin.indexOf(o)<0});
+    var evFin=em.fin,evAct=em.act;
     var itFin=items.filter(fini),itAct=items.filter(function(x){return !fini(x)});
     var ligneItem=function(x){return x.t?ligneT(x.t):(x.p?(x.p.elements.length?lignePose(x.p):ligneTrace(x.p)):ligneElan(elan(x.a.elan),x.a))};
     var nFin=evFin.length+itFin.length;
@@ -1773,7 +1787,7 @@ function rendre(){
     return '<div class="moment'+(n?'':' vide')+(courant?' courant':'')+(passe?' passe':'')+'" data-m="'+m.k+'">'+
       '<div class="mhead"><div class="mname"><span class="ic" aria-hidden="true">'+m.i+'</span>'+m.n+(courant?'<span class="maintenant">maintenant</span>':'')+'</div>'+
       '<div class="mfree">'+(n?n+' posée'+(n>1?'s':''):'')+'</div></div>'+
-      (n?repli+evAct.map(ligneEvt).join('')+itAct.map(ligneItem).join(''):'<div class="empty">rien de posé</div>')+'</div>';
+      (n?repli+meler(evAct,itAct).map(function(y){return y.o?ligneEvt(y.o):ligneItem(y.x)}).join(''):'<div class="empty">rien de posé</div>')+'</div>';
   }).join('');
   faitsVus[jourVu]=vus;
 
@@ -4366,13 +4380,13 @@ function posTacheJour(t,j){
   return p?{m:p.moment,o:p.ordre||0}:{m:'journee',o:0};
 }
 function cleJournal(x,j){
-  var r=function(m){return ORDRE_MOM[m]!=null?ORDRE_MOM[m]:0},o=function(n){return n||1e6};
-  if(x.k==='evt')return [r(x.o.moment||'journee'),0,x.o.heure||'',0,x.rangJ];
-  if(x.k==='elan')return [r(x.a.moment||'journee'),1,'',o(x.a.ordre),x.rangJ];
-  if(x.k==='lu')return [9,1,'',0,x.rangJ];
-  if(x.occ){var f=D.poses.filter(function(p){return p.tache===x.t.id&&p.jour===j&&p.moment===x.occ})[0];return [r(x.occ),1,'',o(f&&f.ordre),x.rangJ];}
+  var r=function(m){return ORDRE_MOM[m]!=null?ORDRE_MOM[m]:0};
+  if(x.k==='evt')return [r(x.o.moment||'journee'),cleEvt(x.o),x.rangJ];
+  if(x.k==='elan')return [r(x.a.moment||'journee'),cleRang(x.a.ordre||0),x.rangJ];
+  if(x.k==='lu')return [9,0,x.rangJ];
+  if(x.occ){var f=D.poses.filter(function(p){return p.tache===x.t.id&&p.jour===j&&p.moment===x.occ})[0];return [r(x.occ),cleRang(f&&f.ordre||0),x.rangJ];}
   var pos=posTacheJour(x.t,j);
-  return [r(pos.m),1,'',o(pos.o),x.rangJ];
+  return [r(pos.m),cleRang(pos.o||0),x.rangJ];
 }
 function resumeJour(j){
   var ts={},n={elan:0,evt:0,lu:0},min=0;
@@ -5829,9 +5843,19 @@ function reordonner(z,g,cle){
   var avant=function(x){var c=y[cleItem(x)];return c!=null&&c<g.y};
   var autres=items.filter(function(x){return x!==moi});
   var fin=autres.filter(function(x){return x.fait}),act=autres.filter(function(x){return !x.fait});
-  var groupe=moi.fait?fin:act;
-  var visibles=groupe.some(function(x){return y[cleItem(x)]!=null});
-  groupe.splice(visibles?groupe.filter(avant).length:groupe.length,0,moi);
+  if(moi.fait){
+    var visibles=fin.some(function(x){return y[cleItem(x)]!=null});
+    fin.splice(visibles?fin.filter(avant).length:fin.length,0,moi);
+  }else{
+    var ev=evtsMoment(mk).act,yv={};
+    [].forEach.call(z.querySelectorAll('.t.evt[data-ev]'),function(r){
+      if(r.closest('.termines'))return;var b=r.getBoundingClientRect();if(b.height)yv[r.dataset.ev]=b.top+b.height/2;
+    });
+    var mel=meler(ev,act),k=mel.filter(function(e){var c=e.o?yv[e.o.id]:y[cleItem(e.x)];return c!=null&&c<g.y}).length;
+    mel.splice(k,0,{x:moi});
+    var A=1;act=[];
+    mel.forEach(function(e){if(e.o){A=3+minEvt(e.o);return;}e.x.ancre=ev.length?A:0;act.push(e.x);});
+  }
   numeroter(fin.concat(act),mk);
   if(moi.fait)terminesOuverts[jourVu+mk]=true;
 }
